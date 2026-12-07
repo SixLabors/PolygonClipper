@@ -181,22 +181,25 @@ public sealed class PolygonStroker
     /// <paramref name="options"/>.
     /// </summary>
     /// <param name="polygon">Input polygon to stroke.</param>
-    /// <param name="width">Stroke width.</param>
+    /// <param name="width">The finite signed stroke width. Zero produces no geometry.</param>
     /// <param name="options">
     /// Stroke options controlling joins, caps and approximation behavior.
     /// When null, default <see cref="StrokeOptions"/> are used.
     /// </param>
-    /// <returns>The stroked polygon contours.</returns>
+    /// <returns>The stroked contours, or no contours for zero width.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="polygon"/> is null.</exception>
     /// <remarks>Preferred entry point. Uses internal thread-local reusable instances.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The width is not finite.</exception>
     public static Polygon Stroke(Polygon polygon, double width, StrokeOptions? options = null)
     {
+        Guard.MustBeBetweenOrEqualTo(width, double.MinValue, double.MaxValue, nameof(width));
+
         StrokeOptions effectiveOptions = options ?? DefaultStrokeOptions;
         StrokeOptionsKey key = new(effectiveOptions);
         PolygonStroker stroker = Rent(key, effectiveOptions);
         try
         {
-            stroker.Width = width;
+            stroker.SetHalfWidth(width * 0.5D);
             return stroker.Stroke(polygon);
         }
         finally
@@ -209,13 +212,13 @@ public sealed class PolygonStroker
     /// Strokes <paramref name="polygon"/> using this instance's configured options and width.
     /// </summary>
     /// <param name="polygon">Input polygon to stroke.</param>
-    /// <returns>The stroked polygon contours.</returns>
+    /// <returns>The stroked contours, or no contours for zero width.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="polygon"/> is null.</exception>
     /// <remarks>Instance execution is not thread-safe for concurrent use.</remarks>
     public Polygon Stroke(Polygon polygon)
     {
         ArgumentNullException.ThrowIfNull(polygon);
-        if (polygon.Count == 0)
+        if (polygon.Count == 0 || this.strokeWidth == 0)
         {
             return [];
         }
@@ -252,12 +255,14 @@ public sealed class PolygonStroker
     /// Strokes <paramref name="polygon"/> after setting the current stroke width.
     /// </summary>
     /// <param name="polygon">Input polygon to stroke.</param>
-    /// <param name="width">Stroke width.</param>
-    /// <returns>The stroked polygon contours.</returns>
+    /// <param name="width">The finite signed stroke width. Zero produces no geometry.</param>
+    /// <returns>The stroked contours, or no contours for zero width.</returns>
     /// <remarks>Instance execution is not thread-safe for concurrent use.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The width is not finite.</exception>
     public Polygon Stroke(Polygon polygon, double width)
     {
-        this.Width = width;
+        Guard.MustBeBetweenOrEqualTo(width, double.MinValue, double.MaxValue, nameof(width));
+        this.SetHalfWidth(width * 0.5D);
         return this.Stroke(polygon);
     }
 
@@ -294,26 +299,38 @@ public sealed class PolygonStroker
     /// <remarks>
     /// Positive values produce conventional outward stroking. Negative values are supported
     /// and flip the side orientation while preserving magnitude.
+    /// Zero width produces no geometry.
     /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The width is not finite.</exception>
     public double Width
     {
         get => this.strokeWidth * 2D;
         set
         {
-            this.strokeWidth = value * 0.5D;
-            if (this.strokeWidth < 0D)
-            {
-                this.widthAbs = -this.strokeWidth;
-                this.widthSign = -1;
-            }
-            else
-            {
-                this.widthAbs = this.strokeWidth;
-                this.widthSign = 1;
-            }
-
-            this.widthEps = this.strokeWidth / 1024D;
+            Guard.MustBeBetweenOrEqualTo(value, double.MinValue, double.MaxValue, nameof(value));
+            this.SetHalfWidth(value * 0.5D);
         }
+    }
+
+    /// <summary>
+    /// Sets the signed distance from the source path to each stroke side.
+    /// </summary>
+    /// <param name="halfWidth">The signed side distance from a finite public width.</param>
+    private void SetHalfWidth(double halfWidth)
+    {
+        this.strokeWidth = halfWidth;
+        if (this.strokeWidth < 0D)
+        {
+            this.widthAbs = -this.strokeWidth;
+            this.widthSign = -1;
+        }
+        else
+        {
+            this.widthAbs = this.strokeWidth;
+            this.widthSign = 1;
+        }
+
+        this.widthEps = this.strokeWidth / 1024D;
     }
 
     /// <summary>
@@ -1244,12 +1261,27 @@ public sealed class PolygonStroker
     {
         Vertex ab = b - a;
         Vertex cd = d - c;
+
         double denominator = Vertex.Cross(ab, cd);
         if (Math.Abs(denominator) < IntersectionEpsilon)
         {
             // Parallel or numerically unstable near-parallel lines.
             intersection = default;
             return false;
+        }
+
+        // The parallel check also rejects offset lines whose endpoints round to one point.
+        // A nonparallel axis-aligned crossing uses existing coordinates without division error.
+        if (ab.X == 0 && cd.Y == 0)
+        {
+            intersection = new(a.X, c.Y);
+            return true;
+        }
+
+        if (ab.Y == 0 && cd.X == 0)
+        {
+            intersection = new(c.X, a.Y);
+            return true;
         }
 
         double t = Vertex.Cross(c - a, cd) / denominator;

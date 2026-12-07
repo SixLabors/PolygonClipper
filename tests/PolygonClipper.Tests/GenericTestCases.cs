@@ -111,7 +111,15 @@ public class GenericTestCases
         Polygon result = PolygonClipper.Union(subject, clipping);
     }
 
-    private static Polygon BuildStarPolygon(int vertexCount, double radius, double centerX, double centerY)
+    /// <summary>
+    /// Builds the star input shared by clipping tests and benchmarks.
+    /// </summary>
+    /// <param name="vertexCount">The odd number of vertices.</param>
+    /// <param name="radius">The radius of the source circle.</param>
+    /// <param name="centerX">The center X coordinate.</param>
+    /// <param name="centerY">The center Y coordinate.</param>
+    /// <returns>The closed star polygon.</returns>
+    internal static Polygon BuildStarPolygon(int vertexCount, double radius, double centerX, double centerY)
     {
         if (vertexCount < 5 || (vertexCount & 1) == 0)
         {
